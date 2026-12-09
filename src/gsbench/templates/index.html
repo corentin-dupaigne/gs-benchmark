@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>gsbench</title>
+  {% if busy %}<meta http-equiv="refresh" content="5">{% endif %}
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    section { margin-bottom: 2.5rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #ddd; }
+    .choices { columns: 3; margin: .5rem 0 1rem; }
+    .choices label { display: block; }
+    .error { color: #b00020; }
+    .status-running { color: #0055cc; } .status-done { color: #2e7d32; } .status-failed { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>gsbench</h1>
+
+  <section>
+    <h2>Inbox</h2>
+    {% if inbox %}
+      <table>
+        <tr><th>Scene</th><th>Archives</th></tr>
+        {% for scene, archives in inbox | dictsort %}
+          <tr><td>{{ scene }}</td><td>{{ archives | join(", ") }}</td></tr>
+        {% endfor %}
+      </table>
+      {% if missing %}
+        <p class="error">Missing: {{ missing | join(", ") }}</p>
+      {% else %}
+        <form method="post" action="/prepare"><p><button>Prepare all</button></p></form>
+      {% endif %}
+    {% else %}
+      <p>Empty. Put the <code>*_dslr_*.7z</code> archives in <code>{{ settings.inbox_dir }}</code>.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>Train</h2>
+    {% if scenes %}
+      <form method="post" action="/train">
+        <strong>Scenes</strong>
+        <div class="choices">
+          {% for scene in scenes %}
+            <label><input type="checkbox" name="scenes" value="{{ scene }}"
+              {% if not settings.scenes or scene in settings.scenes %}checked{% endif %}> {{ scene }}</label>
+          {% endfor %}
+        </div>
+        <strong>Methods</strong>
+        <div class="choices">
+          {% for method in methods %}
+            <label><input type="checkbox" name="methods" value="{{ method }}"
+              {% if method in settings.methods %}checked{% endif %}> {{ method }}</label>
+          {% endfor %}
+        </div>
+        <button>Train</button>
+      </form>
+    {% else %}
+      <p>No prepared scenes yet.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>Jobs</h2>
+    {% if jobs %}
+      <table>
+        <tr><th>Job</th><th>Status</th><th></th></tr>
+        {% for index, job in jobs | reverse %}
+          <tr>
+            <td>{{ job.title }}</td>
+            <td class="status-{{ job.status }}">{{ job.status }}</td>
+            <td>{% if job.status != "queued" %}<a href="/jobs/{{ index }}/log">log</a>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <p>No jobs since the server started.</p>
+    {% endif %}
+  </section>
+</body>
+</html>
