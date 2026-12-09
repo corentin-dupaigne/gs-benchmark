@@ -1,4 +1,4 @@
-"""Settings, read from the project's .env file (see .env.example)."""
+"""Settings: environment variables, then the project's .env file (see .env.example), then defaults."""
 
 from pathlib import Path
 from typing import Annotated
@@ -30,8 +30,3 @@ class Settings(BaseSettings):
     methods: WordList = ["gaussian-splatting", "mip-splatting"]
     scenes: WordList = []  # empty: every prepared scene
     backend: str = "docker"
-
-    @classmethod
-    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings):
-        # Only the .env file: variables exported in the shell are ignored.
-        return init_settings, dotenv_settings
