@@ -11,7 +11,7 @@ and becomes:
         images/                   shrunk by DOWNSCALE_FACTOR
         nb-info.json, train_list.txt, test_list.txt
 
-A prepared scene's archives are then deleted from the inbox.
+The archives stay in the inbox: they are the full-resolution originals.
 """
 
 import json
@@ -95,16 +95,6 @@ def prepare_scene(scene: str, archives: dict[str, Path], settings: Settings) -> 
     return out
 
 
-def clean_inbox(scene: str, archives: dict[str, Path], inbox: Path) -> None:
-    """Delete the scene's files next to its archives, then the inbox folders left empty."""
-    for folder in {archive.parent for archive in archives.values()}:
-        for item in folder.glob(f"{scene}{MARKER}*"):
-            shutil.rmtree(item) if item.is_dir() else item.unlink()
-    for folder in sorted(inbox.rglob("*"), reverse=True):  # children before their parents
-        if folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()
-
-
 def prepare_all(settings: Settings, log=print) -> None:
     scenes = scan_inbox(settings.inbox_dir)
     if not scenes:
@@ -115,5 +105,4 @@ def prepare_all(settings: Settings, log=print) -> None:
     for scene, archives in sorted(scenes.items()):
         log(f"preparing {scene}")
         prepare_scene(scene, archives, settings)
-        clean_inbox(scene, archives, settings.inbox_dir)
     log("done")
