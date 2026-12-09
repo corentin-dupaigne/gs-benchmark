@@ -1,0 +1,17 @@
+[project]
+name = "gsbench"
+version = "0.1.0"
+description = "Prepare ETH3D scenes and benchmark Gaussian splatting methods with nerfbaselines"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.166.0",
+    "nerfbaselines>=1.2.12",
+    "pydantic-settings>=2.16.4",
+]
+
+[project.scripts]
+gsbench = "gsbench.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.8,<0.14"]
+build-backend = "uv_build"
