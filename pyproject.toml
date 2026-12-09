@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.166.0",
     "nerfbaselines>=1.2.12",
+    "pillow>=13.0.0",
     "pydantic-settings>=2.16.4",
 ]
 

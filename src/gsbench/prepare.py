@@ -8,7 +8,7 @@ and becomes:
     <dataset>/<name>/
         dslr_scan_eval/
         sparse/                   COLMAP model
-        images/
+        images/                   shrunk by DOWNSCALE_FACTOR
         nb-info.json, train_list.txt, test_list.txt
 
 A prepared scene's archives are then deleted from the inbox.
@@ -21,6 +21,8 @@ import tempfile
 from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
+
+from PIL import Image
 
 from gsbench.config import Settings
 
@@ -50,6 +52,20 @@ def extract(archive: Path, scene: str, workdir: Path):
         yield Path(tmp) / scene
 
 
+def downscale_images(images_dir: Path, factor: int) -> None:
+    """Shrink every image by factor, in place.
+
+    The COLMAP cameras keep their full size: nerfbaselines scales them to match
+    the images, using the downscale_factor written in nb-info.json.
+    """
+    if factor == 1:
+        return
+    for path in images_dir.iterdir():
+        with Image.open(path) as image:
+            small = image.resize((round(image.width / factor), round(image.height / factor)), Image.Resampling.LANCZOS)
+        small.save(path, quality=95)
+
+
 def prepare_scene(scene: str, archives: dict[str, Path], settings: Settings) -> Path:
     out = settings.dataset_dir / scene
     shutil.rmtree(out, ignore_errors=True)
@@ -64,6 +80,8 @@ def prepare_scene(scene: str, archives: dict[str, Path], settings: Settings) -> 
     # The images now sit directly in images/, so drop their subfolder from the COLMAP model.
     images_txt = out / "sparse" / "images.txt"
     images_txt.write_text(images_txt.read_text().replace(f"{IMAGE_SUBDIR}/", ""))
+
+    downscale_images(out / "images", settings.downscale_factor)
 
     info = {"loader": "colmap", "id": "eth3d", "scene": scene, "downscale_factor": settings.downscale_factor}
     (out / "nb-info.json").write_text(json.dumps(info, indent=2) + "\n")
