@@ -1,7 +1,7 @@
 HOST ?= 127.0.0.1
 PORT ?= 8000
 
-.PHONY: web install prepare train clean-logs
+.PHONY: web install prepare train clean-logs help
 
 ## Start the web UI (default target): make, or make HOST=0.0.0.0 PORT=9000
 web: install
@@ -23,3 +23,6 @@ train: install
 clean-logs: install
 	find "$$(uv run python -c 'from gsbench.config import Settings; print(Settings().output_dir / "logs")')" -maxdepth 1 -type f -name '*.log' -delete 2>/dev/null || true
 
+## List the commands with their description
+help:
+	@awk '/^## / { doc = substr($$0, 4); next } /^[a-zA-Z_-]+:/ && doc { sub(/:.*/, ""); printf "  make %-12s %s\n", $$0, doc } { doc = "" }' $(MAKEFILE_LIST)
