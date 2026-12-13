@@ -1,7 +1,7 @@
 HOST ?= 127.0.0.1
 PORT ?= 8000
 
-.PHONY: web install prepare train
+.PHONY: web install prepare train clean-logs
 
 ## Start the web UI (default target): make, or make HOST=0.0.0.0 PORT=9000
 web: install
@@ -18,3 +18,8 @@ prepare: install
 ## Train every method in METHODS on every scene in SCENES (see .env)
 train: install
 	uv run gsbench train
+
+## Delete the web UI job logs in <OUTPUT_DIR>/logs
+clean-logs: install
+	find "$$(uv run python -c 'from gsbench.config import Settings; print(Settings().output_dir / "logs")')" -maxdepth 1 -type f -name '*.log' -delete 2>/dev/null || true
+
