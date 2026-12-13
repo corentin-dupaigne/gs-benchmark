@@ -378,4 +378,33 @@ support. Factor 6 also removes some fine texture. The runs had no errors, so thi
 these settings. **For the ETH3D geometry comparison:** colmap/office covers only a small part of the scene. The cause is
 COLMAP's own limits (plain surfaces, few views), not a setup error.
 
+## Problem 10 — `3dgs-mcmc` trained without its Gaussian cap: its results are not representative (re-run scheduled)
+
+**What happened.** Found on 12-13 while looking at the saved `.ply` files, after the run was over. The 3dgs-mcmc models
+contain only **3,461 Gaussians on `office`**, 18,553 on `terrains` and 31,978 on `delivery_area`. The other methods end with
+0.3–2.7 M. No job failed, so nothing in the logs or the metrics pointed to it. 3dgs-mcmc was also the fastest Gaussian
+method (~11 min per scene), and it had the best PSNR on every scene.
+
+**Cause.** 3DGS-MCMC needs the maximum number of Gaussians as a parameter, `cap_max`. nerfbaselines sets it only through
+presets for the datasets it knows (Mip-NeRF 360, Blender, …). On other scenes it keeps the method's default, `-1`. With
+`-1`, the original code prints `Please specify the maximum number of Gaussians using --cap_max.` and continues.
+Its growth step then computes `target_num = min(cap_max, 1.05 × current)`, which is `-1`, so **it never adds a Gaussian**.
+The model only moves and re-uses the Gaussians it started with, which are the points of the COLMAP sparse point cloud.
+That's not the method as published.
+
+**Fix (re-run, nothing deleted).** Re-run 3dgs-mcmc on the 3 scenes with `--set cap_max=N`. N is the final Gaussian count
+of `gaussian-splatting` on the same scene: 596,430 for `office`, 1,516,540 for `terrains` and 2,593,423 for `delivery_area`.
+That's the rule used by the 3DGS-MCMC paper, and nerfbaselines' presets follow it. gsbench has no way to pass `--set`, so
+the script `outputs/train-logs/rerun-3dgs-mcmc.sh` calls nerfbaselines directly. It uses the same command as gsbench
+(`nerfbaselines train --method --data --output --backend conda`) plus `--set cap_max=N`, without the project venv on
+PATH (see Problem 1). As requested, it starts 1 h after being scheduled (12-14, ~01:55). It first closes the GPU-heavy
+Windows apps. It then moves the old results to `outputs-partial/3dgs-mcmc-cap_max-unset/`, where they are kept for
+comparison, and trains `office`, `terrains`, then `delivery_area`. Log: `outputs/train-logs/rerun-3dgs-mcmc-<date>.log`.
+With 0.6–2.6 M Gaussians, 3dgs-mcmc will need about as much VRAM as gaussian-splatting, which fit in 8 GB. The GPU
+spill watcher will check it. [results.md](results.md) still shows the old 3dgs-mcmc numbers, and will be updated once
+the re-run is done.
+
+**Lesson.** A method's default settings are not always valid outside the datasets its presets cover. A quick check of
+the model sizes after a run would have caught this on 12-10.
+
 Results: see [results.md](results.md).
