@@ -28,7 +28,11 @@ SURFACE_FILE = "surface.ply"
 COLMAP_FUSED_FILE = "fused.ply"  # where gsbench expects COLMAP's dense point cloud, in the run's geometry directory
 
 VOXEL = 0.01  # metres: ETH3D's finest tolerance
-TRUNCATION = 4 * VOXEL  # the ratio of 2DGS's benchmark scripts (0.004 / 0.016)
+# Open3D's volume takes 32 bytes per voxel: at 1 cm, delivery_area needs more than 26 GB. At 2 cm, a quarter of that.
+# Its images (downscaled 6×) see 1.2 cm per pixel at its median depth (7 m) and 3 cm at 18 m, so 1 cm voxels would
+# add little there. Its 1 cm scores are lowered for every fused method, but not for COLMAP's own point cloud.
+VOXEL_BY_SCENE = {"delivery_area": 0.02}
+TRUNCATION_IN_VOXELS = 4  # 2DGS's benchmark scripts: 0.004 / 0.016
 # Depths beyond the distance that covers this share of the ETH3D points seen in the views are not fused:
 # 4 m on office, 19 m on terrains, 32 m on delivery_area.
 DEPTH_RANGE_QUANTILE = 0.99
@@ -47,15 +51,24 @@ def depth_range(geometry: Path, sparse: Path) -> float:
     return float(np.quantile(np.concatenate(depths), DEPTH_RANGE_QUANTILE))
 
 
+def voxel(scene: str) -> float:
+    return VOXEL_BY_SCENE.get(scene, VOXEL)
+
+
 def fuse(geometry: Path, sparse: Path) -> int:
-    """Fuses the depth maps in `geometry` into surface.ply. Returns the number of points."""
+    """Fuses the depth maps in `geometry` into surface.ply. Returns the number of points.
+
+    `sparse` is the prepared scene's COLMAP model, dataset/<scene>/sparse.
+    """
     import open3d as o3d  # slow to import, so only when needed
 
     if not passed(geometry):
         raise ValueError("the depth maps did not pass their check: run the depth step again once fixed")
     max_depth = depth_range(geometry, sparse)
+    size = voxel(sparse.parent.name)
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
-        voxel_length=VOXEL, sdf_trunc=TRUNCATION, color_type=o3d.pipelines.integration.TSDFVolumeColorType.NoColor,
+        voxel_length=size, sdf_trunc=TRUNCATION_IN_VOXELS * size,
+        color_type=o3d.pipelines.integration.TSDFVolumeColorType.NoColor,
     )
     for name, camera in json.loads((geometry / CAMERAS_FILE).read_text()).items():
         depth = np.nan_to_num(np.load(geometry / DEPTH_DIR / f"{Path(name).stem}.npy"), nan=0.0)  # 0: not fused

@@ -66,7 +66,8 @@ def main() -> None:
                 if not result.passed:
                     raise ValueError("the depth maps do not match ETH3D's points: their renderer is wrong")
                 points = surface.fuse(job.output, job.data / "sparse")
-                print(f"    fused: {points} points -> {job.output / surface.SURFACE_FILE}", flush=True)
+                print(f"    fused with {surface.voxel(job.scene) * 100:g} cm voxels: {points} points "
+                      f"-> {job.output / surface.SURFACE_FILE}", flush=True)
             except Exception as error:  # one broken method should not stop the others
                 print(f"    error: {error}", flush=True)
                 failed.append(f"{job.run}/{job.scene}")
