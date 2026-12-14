@@ -206,24 +206,33 @@ class NerfbaselinesDepth:
 
 
 def renderers(backend: str) -> dict[str, DepthRenderer]:
-    """The depth renderer of each method, with the convention of the depth it returns.
+    """The depth renderer of each method, by nerfbaselines method id.
 
-    Checked on office against the Z depth of ETH3D's COLMAP points (rendered / true, median over 9,749 points):
-    - 2d-gaussian-splatting: 0.97, 52 % of the points within 5 %: correct.
-    - nerfacto: 0.95 with its output read as distance along the ray: close, but the 5 % bias is not explained yet.
-    - 3dgs-mcmc: not checked yet.
+    Each one passes check.check on office: the most frequent rendered / true depth ratio, over ~9,700 ETH3D points,
+    is within 2 % of 1 (2d-gaussian-splatting and nerfacto also on terrains, gaussian-splatting 0.96 there).
+    - 2d-gaussian-splatting: its wrapper's depth as is.
+    - gaussian-splatting, mip-splatting, scaffold-gs: Gaussians painted with their depth ("painted"), as their
+      rasterizer cannot render depth.
+    - gsplat, nerfacto: their wrapper's depth, brought back from the method's rescaled world to metres.
+    - pgsr: its plane depth, not the plane distance its wrapper returns.
 
-    Not listed, because nerfbaselines' wrapper returns something else than the depth in metres:
-    - gsplat: 1.44 and widely spread. The wrapper renders in gsplat's normalized world (rotated and scaled).
-    - pgsr: 0.19 and widely spread. The wrapper returns `rendered_distance`, the distance from the camera to
-      each pixel's local plane, not `plane_depth`.
+    Not listed:
+    - instant-ngp: its Z depth, in nerfbaselines' scale, gives ratios that differ by scene (mode 0.70 on office,
+      0.80 on terrains) and barely follow the true depth: a wrong scale cannot be told from poor geometry.
+    - 3dgs-mcmc: its wrapper returns no depth. Painting gives each Gaussian the depth of its centre, which is right
+      for millions of small Gaussians but not for the variant's few thousand large ones (mode 0.73).
     - colmap: its own dense point cloud (fused.ply) is evaluated instead. Its Poisson mesh, rendered, gives
       far-plane values (1e4) in the mesh's holes rather than "nothing rendered".
+    - gaussian-opacity-fields: not trained (it needs more than 8 GB).
     """
     return {
         "2d-gaussian-splatting": NerfbaselinesDepth(backend, "z"),
-        "3dgs-mcmc": NerfbaselinesDepth(backend, "z"),
-        "nerfacto": NerfbaselinesDepth(backend, "ray"),
+        "gaussian-splatting": NerfbaselinesDepth(backend, "z", "painted"),
+        "mip-splatting": NerfbaselinesDepth(backend, "z", "painted"),
+        "scaffold-gs": NerfbaselinesDepth(backend, "z", "painted"),
+        "gsplat": NerfbaselinesDepth(backend, "z", "gsplat"),
+        "nerfacto": NerfbaselinesDepth(backend, "ray", "nerfstudio"),
+        "pgsr": NerfbaselinesDepth(backend, "z", "pgsr"),
     }
 
 
