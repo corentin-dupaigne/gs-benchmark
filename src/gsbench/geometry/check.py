@@ -22,9 +22,12 @@ from gsbench.geometry.depth import CAMERAS_FILE, DEPTH_DIR
 
 CHECK_FILE = "depth-check.json"
 
-# The mode of rendered / true depth is taken over bins 2 % wide, so within one or two bins of 1.
+# The mode of rendered / true depth, over bins 2 % wide. Alpha-blended Gaussians put the surface a little in front
+# of the true one, a property of the method that the evaluation should see: gaussian-splatting's mode is 0.98 on
+# office and 0.96 on terrains. The renderer errors found so far are larger: nerfstudio's scene scale left in (0.94),
+# gsplat's normalized world (1.90), PGSR's plane distance taken for depth (0.42).
 MODE_BIN = 0.02
-MAX_MODE_ERROR = 0.03
+MAX_MODE_ERROR = 0.05
 
 
 @dataclass
