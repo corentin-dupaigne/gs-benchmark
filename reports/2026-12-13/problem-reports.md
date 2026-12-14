@@ -407,4 +407,28 @@ the re-run is done.
 **Lesson.** A method's default settings are not always valid outside the datasets its presets cover. A quick check of
 the model sizes after a run would have caught this on 12-10.
 
+**Update (12-14, ~03:00): the re-run does not fit in 8 GB either; stopped, decision left to you.** At your request, the
+start was pushed back to 02:41. A 5-minute test beforehand had confirmed that `--set cap_max` works: the Gaussian
+count grew from 3,461 to 7,185 by step 2,000.
+- **02:41, first start.** By step ~8,800 of `office`, 3dgs-mcmc filled the 8 GB and spilled **2.5 GB** into system RAM,
+  and slowed to 2 it/s. It had only ~200k Gaussians then; gaussian-splatting fit 596k on the same scene.
+- **02:47, second start** with `PYTORCH_CUDA_ALLOC_CONF=garbage_collection_threshold:0.6,max_split_size_mb:128`, in case
+  the growth by 5 % every 100 steps was fragmenting PyTorch's cache. This changes only the allocator, not the training
+  (torch 2.0.1 has no `expandable_segments`). It did not help: **2.1 GB spilled at step ~6,900 and 6.1 GB at step 8,000**,
+  at 1.8 it/s and falling. The Gaussian count was still growing (~80k to 596k by step ~11,000), the same path as GOF in
+  Problem 8. Office alone would have taken well over a night.
+- **Cause:** the method's own memory use, not this setup. NerfBaselines measures 3DGS-MCMC at **28.9 GB** on
+  Mip-NeRF 360, against 11.1 GB for gaussian-splatting. A likely mechanism, not verified: MCMC starts from few, large
+  Gaussians and duplicates them, so each one covers many image tiles, and the rasterizer's buffers grow with the number
+  of Gaussian × tile pairs.
+- **Stopped at ~02:57** so the night is not lost: the queued COLMAP re-run (which keeps `fused.ply` for the geometry
+  evaluation) started right after. The two partial `office` outputs are in `outputs-partial/3dgs-mcmc-office-20261214-*-spill`.
+  The cap_max-unset results are still in `outputs-partial/3dgs-mcmc-cap_max-unset`, nothing was deleted.
+  Scripts: `outputs/train-logs/rerun-3dgs-mcmc.sh`, `rerun-3dgs-mcmc-2.sh`.
+
+**Open: your decision.** (1) Report 3dgs-mcmc as "not runnable on 8 GB VRAM with cap_max = gaussian-splatting's count",
+like GOF, and keep the cap_max-unset numbers as a separately labelled variant. (2) Re-run it with a lower `cap_max` (a
+fraction of gaussian-splatting's count), clearly flagged in the results. Until then, results.md still shows the
+cap_max-unset numbers.
+
 Results: see [results.md](results.md).
