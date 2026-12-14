@@ -3,7 +3,13 @@
 ETH3D's COLMAP model (dataset/<scene>/sparse) lists, for each 3D point, the images it was matched in and where. Its
 true Z depth in each of those cameras is known in metres, so a depth map can be compared with it at those pixels.
 A wrong unit, a wrong depth convention or a method that renders something else than depth shows up as a ratio
-rendered / true far from 1, or widely spread, long before any ETH3D score.
+rendered / true far from 1, long before any ETH3D score.
+
+The check judges the renderer, not the method: it looks at the most frequent ratio (the mode), which stays at 1 for a
+correct renderer however poor the method's geometry is. A method with floaters, such as gaussian-splatting, puts
+many pixels in front of the true surface and pulls the median well below 1 (0.74 on office), but where its surface
+is right the depth is right, so the mode is still 1 (0.98). A wrong scale moves the mode itself (gsplat's
+normalized world: 1.90).
 """
 
 import json
@@ -16,16 +22,16 @@ from gsbench.geometry.depth import CAMERAS_FILE, DEPTH_DIR
 
 CHECK_FILE = "depth-check.json"
 
-# Rendered / true depth. The points are sparse texture matches, so a good method is not exact everywhere.
-# 2d-gaussian-splatting on office: median 0.97, 61 % within 10 %.
-MAX_MEDIAN_ERROR = 0.05
-MIN_WITHIN_10_PERCENT = 0.5
+# The mode of rendered / true depth is taken over bins 2 % wide, so within one or two bins of 1.
+MODE_BIN = 0.02
+MAX_MODE_ERROR = 0.03
 
 
 @dataclass
 class DepthCheck:
     points: int  # measurements: (point, image) pairs inside a rendered pixel
-    median_ratio: float  # rendered / true depth
+    mode_ratio: float  # rendered / true depth: what the check judges
+    median_ratio: float  # how good the geometry is, with the two below: for information
     within_5_percent: float
     within_10_percent: float
     passed: bool
@@ -69,17 +75,25 @@ def ratios(geometry: Path, sparse: Path) -> np.ndarray:
     return np.concatenate(result) if result else np.array([])
 
 
+def mode(r: np.ndarray) -> float:
+    """The most frequent ratio, from a histogram of log(ratio) between 0.2 and 5."""
+    edges = np.arange(np.log(0.2), np.log(5) + MODE_BIN, MODE_BIN)
+    counts, _ = np.histogram(np.log(r[r > 0]), bins=edges)
+    peak = int(counts.argmax())
+    return float(np.exp((edges[peak] + edges[peak + 1]) / 2))
+
+
 def check(geometry: Path, sparse: Path) -> DepthCheck:
     """Compares the depth maps in `geometry` with the scene's COLMAP points and writes depth-check.json."""
     r = ratios(geometry, sparse)
     if not len(r):
         raise ValueError("no COLMAP point falls on a rendered pixel")
-    median = float(np.median(r))
-    within_10 = float(np.mean(np.abs(r - 1) < 0.10))
+    peak = mode(r)
     result = DepthCheck(
-        points=len(r), median_ratio=median,
-        within_5_percent=float(np.mean(np.abs(r - 1) < 0.05)), within_10_percent=within_10,
-        passed=abs(median - 1) <= MAX_MEDIAN_ERROR and within_10 >= MIN_WITHIN_10_PERCENT,
+        points=len(r), mode_ratio=peak, median_ratio=float(np.median(r)),
+        within_5_percent=float(np.mean(np.abs(r - 1) < 0.05)),
+        within_10_percent=float(np.mean(np.abs(r - 1) < 0.10)),
+        passed=abs(peak - 1) <= MAX_MODE_ERROR,
     )
     (geometry / CHECK_FILE).write_text(json.dumps(asdict(result), indent=1) + "\n")
     return result
