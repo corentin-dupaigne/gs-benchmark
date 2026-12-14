@@ -89,10 +89,14 @@ def common_depth(frame: DepthFrame) -> np.ndarray:
 
 
 def check(depth: np.ndarray, name: str) -> None:
-    """Catches a broken renderer here rather than as bad scores in step 3."""
+    """Catches a broken renderer here rather than as bad scores in step 3.
+
+    A view may have almost no depth: the sky, or a view a method did not reconstruct (nerfacto puts some views of
+    office on its far background). write() checks the coverage over all the views instead.
+    """
     valid = np.isfinite(depth)
-    if valid.mean() < 0.5:
-        raise ValueError(f"{name}: only {valid.mean():.0%} of the pixels have a depth")
+    if valid.mean() < 0.01:
+        return
     median = float(np.median(depth[valid]))
     if not 0.1 < median < 500:  # ETH3D scenes are metres to tens of metres from the camera
         raise ValueError(f"{name}: median depth {median:.3g} is not a plausible distance in metres")
@@ -104,13 +108,18 @@ def write(job: DepthJob, renderer: DepthRenderer) -> int:
     shutil.rmtree(partial, ignore_errors=True)
     (partial / DEPTH_DIR).mkdir(parents=True)
     cameras = {}
+    covered = pixels = 0
     for frame in renderer.frames(job):
         depth = common_depth(frame)
         check(depth, frame.name)
+        covered += int(np.isfinite(depth).sum())
+        pixels += depth.size
         np.save(partial / DEPTH_DIR / f"{Path(frame.name).stem}.npy", depth)
         cameras[frame.name] = frame.camera
     if not cameras:
         raise ValueError("the renderer returned no view")
+    if covered < 0.1 * pixels:
+        raise ValueError(f"only {covered / pixels:.0%} of the pixels have a depth, over all the views")
     (partial / CAMERAS_FILE).write_text(json.dumps(cameras, indent=1) + "\n")
     # Only a complete render replaces the depth maps of an earlier one.
     shutil.rmtree(job.output / DEPTH_DIR, ignore_errors=True)
