@@ -46,9 +46,9 @@ def main() -> None:
         failed = []
         for job in depth.plan(settings.methods, scenes, settings):
             if job.method not in renderers:
-                print(f"--> {job.method} / {job.scene}: no depth renderer yet, skipped", flush=True)
+                print(f"--> {job.run} / {job.scene}: no depth renderer for {job.method}, skipped", flush=True)
                 continue
-            print(f"==> {job.method} / {job.scene}: depth maps", flush=True)
+            print(f"==> {job.run} / {job.scene}: depth maps", flush=True)
             try:
                 views = depth.write(job, renderers[job.method])
                 print(f"    {views} views -> {job.output}", flush=True)
@@ -58,7 +58,7 @@ def main() -> None:
                       f"{result.mode_ratio:.3f} (mode), {result.median_ratio:.3f} (median) -> {verdict}", flush=True)
             except Exception as error:  # one broken method should not stop the others
                 print(f"    error: {error}", flush=True)
-                failed.append(f"{job.method}/{job.scene}")
+                failed.append(f"{job.run}/{job.scene}")
         if failed:
             sys.exit(f"failed: {', '.join(failed)}")
 

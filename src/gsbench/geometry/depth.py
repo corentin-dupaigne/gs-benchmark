@@ -35,7 +35,8 @@ DepthConvention = Literal["z", "ray"]
 
 @dataclass
 class DepthJob:
-    method: str
+    method: str  # the nerfbaselines method, as the checkpoint records it
+    run: str  # the run's directory in <output>, usually the method's name
     scene: str
     checkpoint: Path  # the method's checkpoint directory
     data: Path  # the prepared scene
@@ -231,12 +232,17 @@ def latest_checkpoint(run: Path) -> Path | None:
     return checkpoints[-1] if checkpoints else None
 
 
-def plan(methods: list[str], scenes: list[str], settings: Settings) -> list[DepthJob]:
-    """The jobs for the trained runs among METHODS × SCENES."""
+def plan(runs: list[str], scenes: list[str], settings: Settings) -> list[DepthJob]:
+    """The jobs for the trained runs among RUNS × SCENES, where a run is a directory of <output>.
+
+    The method comes from the checkpoint, not from the directory's name, so a run trained with other settings can
+    sit beside the default one: e.g. 3dgs-mcmc-no-growth, a link to the 3dgs-mcmc run without cap_max.
+    """
     jobs = []
-    for method in methods:
+    for name in runs:
         for scene in scenes:
-            run = settings.output_dir / method / scene
+            run = settings.output_dir / name / scene
             if checkpoint := latest_checkpoint(run):
-                jobs.append(DepthJob(method, scene, checkpoint, settings.dataset_dir / scene, run / "geometry"))
+                method = json.loads((checkpoint / "nb-info.json").read_text())["method"]
+                jobs.append(DepthJob(method, name, scene, checkpoint, settings.dataset_dir / scene, run / "geometry"))
     return jobs
