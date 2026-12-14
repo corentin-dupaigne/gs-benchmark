@@ -25,6 +25,7 @@ from gsbench.config import Settings
 from gsbench.train import environment_without_venv
 
 DEPTH_DIR = "depth"
+SOURCE_ROOT = Path(__file__).resolve().parents[2]  # the directory holding the gsbench package
 CAMERAS_FILE = "cameras.json"
 
 # "z": distance along the camera's Z axis. "ray": distance from the camera centre along the pixel's ray.
@@ -150,16 +151,35 @@ class NerfbaselinesDepth:
     """For the methods whose nerfbaselines wrapper can render depth: asks it for the "depth" output.
 
     `nerfbaselines render` cannot be used: it only asks for colour, and stores depth as float16.
+
+    `extension` names one of in_method_env.EXTENSIONS, for the wrappers that cannot render depth in metres by
+    themselves: it is loaded into the method's environment and extends its wrapper there.
     """
 
     backend: str
     convention: DepthConvention
+    extension: str | None = None
+
+    @contextmanager
+    def method_class(self, method: str):
+        from nerfbaselines import backends, build_method_class, get_method_spec  # slow to import
+
+        spec = get_method_spec(method)
+        if self.extension is None:
+            with build_method_class(spec, backend=self.backend) as method_class:
+                yield method_class
+            return
+        # As nerfbaselines' build_method_class, with the extended class: the worker imports it from this source tree.
+        backend = backends.get_backend(spec, self.backend)
+        with backend:
+            backend.install()
+            backend.static_call("site:addsitedir", str(SOURCE_ROOT))
+            yield backend.static_call("gsbench.geometry.in_method_env:build", spec, self.extension)
 
     def frames(self, job: DepthJob) -> Iterator[DepthFrame]:
-        from nerfbaselines import build_method_class, get_method_spec  # slow to import, so only when needed
         from nerfbaselines.datasets import load_dataset
 
-        with without_venv(), build_method_class(get_method_spec(job.method), backend=self.backend) as method_class:
+        with without_venv(), self.method_class(job.method) as method_class:
             method = method_class(checkpoint=str(job.checkpoint))
             info = method.get_info()
             # load_features=True: nerfbaselines only scales the cameras to the (downscaled) images when it loads them
