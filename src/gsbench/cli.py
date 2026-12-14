@@ -1,4 +1,4 @@
-"""gsbench prepare | train | web. Settings come from .env (see .env.example)."""
+"""gsbench prepare | train | geometry | web. Settings come from .env (see .env.example)."""
 
 import argparse
 import sys
@@ -14,6 +14,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("prepare", help="prepare the scenes in the inbox")
     commands.add_parser("train", help="train every method in METHODS on every scene in SCENES")
+    commands.add_parser("geometry", help="render the depth maps of the trained METHODS on SCENES, for the ETH3D evaluation")
     web = commands.add_parser("web", help="start the web UI")
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8000)
@@ -33,6 +34,26 @@ def main() -> None:
         for job in train.plan(settings.methods, scenes, settings):
             print(f"==> {job.method} / {job.scene}", flush=True)
             if train.run(job, settings.backend) != 0:
+                failed.append(f"{job.method}/{job.scene}")
+        if failed:
+            sys.exit(f"failed: {', '.join(failed)}")
+
+    elif args.command == "geometry":
+        from gsbench.geometry import depth  # imports numpy, so only when needed
+
+        scenes = settings.scenes or train.prepared_scenes(settings.dataset_dir)
+        renderers = depth.renderers(settings.backend)
+        failed = []
+        for job in depth.plan(settings.methods, scenes, settings):
+            if job.method not in renderers:
+                print(f"--> {job.method} / {job.scene}: no depth renderer yet, skipped", flush=True)
+                continue
+            print(f"==> {job.method} / {job.scene}: depth maps", flush=True)
+            try:
+                views = depth.write(job, renderers[job.method])
+                print(f"    {views} views -> {job.output}", flush=True)
+            except Exception as error:  # one broken method should not stop the others
+                print(f"    error: {error}", flush=True)
                 failed.append(f"{job.method}/{job.scene}")
         if failed:
             sys.exit(f"failed: {', '.join(failed)}")
