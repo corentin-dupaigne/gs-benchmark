@@ -65,7 +65,7 @@ def main() -> None:
                       f"{result.mode_ratio:.3f} (mode), {result.median_ratio:.3f} (median)", flush=True)
                 if not result.passed:
                     raise ValueError("the depth maps do not match ETH3D's points: their renderer is wrong")
-                points = surface.fuse(job.output)
+                points = surface.fuse(job.output, job.data / "sparse")
                 print(f"    fused: {points} points -> {job.output / surface.SURFACE_FILE}", flush=True)
             except Exception as error:  # one broken method should not stop the others
                 print(f"    error: {error}", flush=True)

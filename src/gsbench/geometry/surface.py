@@ -4,9 +4,13 @@ Every run ends with the same file, whatever the method:
 
     <output>/<run>/<scene>/geometry/surface.ply   points in the ETH3D frame, in metres
 
-For the methods with depth maps (step 1), the maps of all the training views are fused in a TSDF volume, the way
-the 2DGS and GOF papers extract surfaces, and the points where it crosses zero are kept. Fusing averages the
-views: a floater that one view sees in front of a wall is outvoted by the views that see the wall.
+For the methods with depth maps (step 1), the surface is extracted as 2DGS's own scripts do for its benchmarks
+(render.py, extract_mesh_bounded and post_process_mesh): the depth maps of the training views are fused in Open3D's
+TSDF volume, its zero level is meshed with marching cubes, and only the largest connected parts are kept. The
+vertices of that mesh are the surface points.
+
+2DGS picks the voxel size and the depth range by hand for each dataset (DTU, Tanks and Temples); its automatic
+choice assumes cameras around an object and gives 0.5 m on ETH3D. Here they are set from ETH3D itself, see below.
 
 COLMAP makes its own dense point cloud, fused.ply, from its multi-view stereo depth maps: that is its surface.
 """
@@ -17,132 +21,74 @@ from pathlib import Path
 
 import numpy as np
 
-from gsbench.geometry.check import passed
+from gsbench.geometry.check import observations, passed
 from gsbench.geometry.depth import CAMERAS_FILE, DEPTH_DIR
 
 SURFACE_FILE = "surface.ply"
 COLMAP_FUSED_FILE = "fused.ply"  # where gsbench expects COLMAP's dense point cloud, in the run's geometry directory
 
-# ETH3D's tolerances go down to 1 cm; the surface points are interpolated between voxel centres, so they are
-# placed finer than the voxel.
-VOXEL = 0.01
-# How far behind and in front of each depth a view updates the volume: a few voxels, so that thin surfaces seen from
-# both sides do not erase each other.
-TRUNCATION = 4 * VOXEL
-# Depths further than this are not fused: far surfaces are seen at several voxels per pixel, and ETH3D's ground
-# truth covers the scene around the cameras.
-MAX_DEPTH = 30.0
-CHUNK = 4_000_000  # voxels projected at once, to bound memory
+VOXEL = 0.01  # metres: ETH3D's finest tolerance
+TRUNCATION = 4 * VOXEL  # the ratio of 2DGS's benchmark scripts (0.004 / 0.016)
+# Depths beyond the distance that covers this share of the ETH3D points seen in the views are not fused:
+# 4 m on office, 19 m on terrains, 32 m on delivery_area.
+DEPTH_RANGE_QUANTILE = 0.99
+CLUSTERS_KEPT = 50  # 2DGS's default; its DTU and Tanks and Temples scripts keep 1, as their ground truth is one object
+MIN_CLUSTER_TRIANGLES = 50  # 2DGS drops smaller parts even among those kept
 
 
-class Views:
-    """The depth maps of a run with their cameras, as numpy arrays."""
-
-    def __init__(self, geometry: Path):
-        self.cameras = json.loads((geometry / CAMERAS_FILE).read_text())
-        self.geometry = geometry
-
-    def __iter__(self):
-        for name, camera in self.cameras.items():
-            depth = np.load(self.geometry / DEPTH_DIR / f"{Path(name).stem}.npy")
-            depth[~(depth <= MAX_DEPTH)] = np.nan  # also turns NaN comparisons into NaN, kept as is
-            camera_to_world = np.array(camera["camera_to_world"])
-            yield camera, depth, camera_to_world[:, :3], camera_to_world[:, 3]
+def depth_range(geometry: Path, sparse: Path) -> float:
+    """The depth, along the cameras' Z axes, that covers DEPTH_RANGE_QUANTILE of the ETH3D points seen in the views."""
+    seen = observations(sparse)
+    depths = []
+    for name, camera in json.loads((geometry / CAMERAS_FILE).read_text()).items():
+        camera_to_world = np.array(camera["camera_to_world"])
+        z = ((seen[name] - camera_to_world[:, 3]) @ camera_to_world[:, :3])[:, 2]
+        depths.append(z[z > 0])
+    return float(np.quantile(np.concatenate(depths), DEPTH_RANGE_QUANTILE))
 
 
-def voxel_keys(points: np.ndarray) -> np.ndarray:
-    """One int64 per voxel containing each point: 21 bits per axis, ±10 km at 1 cm."""
-    index = np.floor(points / VOXEL).astype(np.int64) + (1 << 20)
-    return (index[:, 0] << 42) | (index[:, 1] << 21) | index[:, 2]
-
-
-def voxel_centres(keys: np.ndarray) -> np.ndarray:
-    mask = (1 << 21) - 1
-    index = np.stack([keys >> 42, (keys >> 21) & mask, keys & mask], axis=1) - (1 << 20)
-    return ((index + 0.5) * VOXEL).astype(np.float32)
-
-
-def near_surface(views: Views) -> np.ndarray:
-    """The voxels within the truncation distance of some depth, along its pixel's ray: the only ones that can
-    hold the zero crossing. Sorted keys."""
-    keys = np.empty(0, dtype=np.int64)
-    offsets = np.arange(-TRUNCATION, TRUNCATION + VOXEL / 2, VOXEL / 2)  # half-voxel steps: no voxel is skipped
-    for camera, depth, rotation, centre in views:
-        v, u = np.nonzero(np.isfinite(depth))
-        z = depth[v, u]
-        rays = np.stack([(u + 0.5 - camera["cx"]) / camera["fx"], (v + 0.5 - camera["cy"]) / camera["fy"],
-                         np.ones_like(z)], axis=1)
-        view = [voxel_keys((rays * (z + offset)[:, None]) @ rotation.T + centre) for offset in offsets]
-        keys = np.union1d(keys, np.concatenate(view))
-    return keys
-
-
-def integrate(keys: np.ndarray, views: Views) -> tuple[np.ndarray, np.ndarray]:
-    """The truncated signed distance of each voxel, averaged over the views that see it, in units of TRUNCATION:
-    positive in front of the surface, negative behind it. Also returns the number of views that see each voxel."""
-    total = np.zeros(len(keys), dtype=np.float32)
-    weight = np.zeros(len(keys), dtype=np.float32)
-    for camera, depth, rotation, centre in views:
-        height, width = depth.shape
-        for start in range(0, len(keys), CHUNK):
-            points = (voxel_centres(keys[start:start + CHUNK]) - centre) @ rotation  # world -> camera
-            z = points[:, 2]
-            in_front = z > 0
-            u = np.full(len(z), -1, dtype=np.int64)
-            v = np.full(len(z), -1, dtype=np.int64)
-            u[in_front] = np.floor(camera["fx"] * points[in_front, 0] / z[in_front] + camera["cx"])
-            v[in_front] = np.floor(camera["fy"] * points[in_front, 1] / z[in_front] + camera["cy"])
-            seen = in_front & (u >= 0) & (u < width) & (v >= 0) & (v < height)
-            index = np.nonzero(seen)[0]
-            distance = depth[v[index], u[index]] - z[index]  # projective distance along the camera's Z axis
-            # A voxel far behind the depth is hidden from this view: it says nothing about it
-            update = np.isfinite(distance) & (distance > -TRUNCATION)
-            index = index[update]
-            total[start + index] += np.minimum(distance[update] / TRUNCATION, 1.0)
-            weight[start + index] += 1
-    with np.errstate(invalid="ignore"):
-        return total / weight, weight
-
-
-def zero_crossings(keys: np.ndarray, tsdf: np.ndarray, weight: np.ndarray) -> np.ndarray:
-    """The points where the TSDF changes sign between neighbouring voxels, interpolated linearly."""
-    seen = weight > 0
-    centres = voxel_centres(keys)
-    points = []
-    for axis, shift in enumerate((42, 21, 0)):
-        neighbour = keys + (1 << shift)  # the next voxel along this axis
-        position = np.minimum(np.searchsorted(keys, neighbour), len(keys) - 1)
-        found = keys[position] == neighbour
-        a, b = tsdf, tsdf[position]
-        # Across a surface, neighbours differ by about VOXEL / TRUNCATION. A jump of several times that is where a
-        # view's truncation band ends, behind an occluder: not a surface.
-        crossing = found & seen & seen[position] & (a * b < 0) & (np.abs(a - b) < 1)
-        t = a[crossing] / (a[crossing] - b[crossing])
-        point = centres[crossing].copy()
-        point[:, axis] += t * VOXEL
-        points.append(point)
-    return np.concatenate(points)
-
-
-def write_ply(path: Path, points: np.ndarray) -> None:
-    header = (f"ply\nformat binary_little_endian 1.0\nelement vertex {len(points)}\n"
-              "property float x\nproperty float y\nproperty float z\nend_header\n")
-    with path.open("wb") as file:
-        file.write(header.encode("ascii"))
-        file.write(np.ascontiguousarray(points, dtype="<f4").tobytes())
-
-
-def fuse(geometry: Path) -> int:
+def fuse(geometry: Path, sparse: Path) -> int:
     """Fuses the depth maps in `geometry` into surface.ply. Returns the number of points."""
+    import open3d as o3d  # slow to import, so only when needed
+
     if not passed(geometry):
         raise ValueError("the depth maps did not pass their check: run the depth step again once fixed")
-    views = Views(geometry)
-    keys = near_surface(views)
-    tsdf, weight = integrate(keys, views)
-    points = zero_crossings(keys, tsdf, weight)
-    if not len(points):
+    max_depth = depth_range(geometry, sparse)
+    volume = o3d.pipelines.integration.ScalableTSDFVolume(
+        voxel_length=VOXEL, sdf_trunc=TRUNCATION, color_type=o3d.pipelines.integration.TSDFVolumeColorType.NoColor,
+    )
+    for name, camera in json.loads((geometry / CAMERAS_FILE).read_text()).items():
+        depth = np.nan_to_num(np.load(geometry / DEPTH_DIR / f"{Path(name).stem}.npy"), nan=0.0)  # 0: not fused
+        width, height = camera["width"], camera["height"]
+        # Open3D puts pixel centres at integer coordinates, nerfbaselines and COLMAP at +0.5
+        intrinsic = o3d.camera.PinholeCameraIntrinsic(
+            width, height, camera["fx"], camera["fy"], camera["cx"] - 0.5, camera["cy"] - 0.5,
+        )
+        image = o3d.geometry.RGBDImage.create_from_color_and_depth(
+            o3d.geometry.Image(np.zeros((height, width, 3), dtype=np.uint8)),
+            o3d.geometry.Image(np.ascontiguousarray(depth, dtype=np.float32)),
+            depth_scale=1.0, depth_trunc=max_depth, convert_rgb_to_intensity=False,
+        )
+        camera_to_world = np.vstack([np.array(camera["camera_to_world"]), [0, 0, 0, 1]])
+        volume.integrate(image, intrinsic, np.linalg.inv(camera_to_world))
+    mesh = keep_largest_parts(volume.extract_triangle_mesh())
+    if not len(mesh.vertices):
         raise ValueError("the fused volume has no surface")
-    return _write(geometry, lambda path: write_ply(path, points), len(points))
+    cloud = o3d.geometry.PointCloud(mesh.vertices)
+    return _write(geometry, lambda path: o3d.io.write_point_cloud(str(path), cloud), len(cloud.points))
+
+
+def keep_largest_parts(mesh):
+    """2DGS's post_process_mesh: removes all but the CLUSTERS_KEPT largest connected parts, floaters among them."""
+    clusters, triangles_per_cluster, _ = mesh.cluster_connected_triangles()
+    clusters, triangles_per_cluster = np.asarray(clusters), np.asarray(triangles_per_cluster)
+    if not len(triangles_per_cluster):
+        return mesh
+    smallest_kept = np.sort(triangles_per_cluster)[-min(CLUSTERS_KEPT, len(triangles_per_cluster))]
+    mesh.remove_triangles_by_mask(triangles_per_cluster[clusters] < max(smallest_kept, MIN_CLUSTER_TRIANGLES))
+    mesh.remove_unreferenced_vertices()
+    mesh.remove_degenerate_triangles()
+    return mesh
 
 
 def colmap(geometry: Path) -> int:
@@ -156,7 +102,7 @@ def colmap(geometry: Path) -> int:
 
 
 def _write(geometry: Path, save, points: int) -> int:
-    partial = geometry / (SURFACE_FILE + ".partial")
+    partial = geometry / ("partial-" + SURFACE_FILE)  # Open3D picks the format from the extension
     save(partial)
     partial.replace(geometry / SURFACE_FILE)  # only a complete file replaces an earlier one
     return points
