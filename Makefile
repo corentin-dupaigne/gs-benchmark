@@ -1,7 +1,7 @@
 HOST ?= 127.0.0.1
 PORT ?= 8000
 
-.PHONY: web install prepare train clean-logs help
+.PHONY: web install prepare train geometry clean-logs help
 
 ## Start the web UI (default target): make, or make HOST=0.0.0.0 PORT=9000
 web: install
@@ -18,6 +18,10 @@ prepare: install
 ## Train every method in METHODS on every scene in SCENES (see .env)
 train: install
 	uv run gsbench train
+
+## Render depth maps of the trained METHODS on SCENES for the ETH3D geometry evaluation
+geometry: install
+	uv run gsbench geometry
 
 ## Delete the web UI job logs in <OUTPUT_DIR>/logs
 clean-logs: install
