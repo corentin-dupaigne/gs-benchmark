@@ -378,7 +378,7 @@ support. Factor 6 also removes some fine texture. The runs had no errors, so thi
 these settings. **For the ETH3D geometry comparison:** colmap/office covers only a small part of the scene. The cause is
 COLMAP's own limits (plain surfaces, few views), not a setup error.
 
-## Problem 10 — `3dgs-mcmc` trained without its Gaussian cap: its results are not representative (re-run scheduled)
+## Problem 10 — `3dgs-mcmc` trained without its Gaussian cap; with it, it needs more than 8 GB (resolved: variant kept)
 
 **What happened.** Found on 12-13 while looking at the saved `.ply` files, after the run was over. The 3dgs-mcmc models
 contain only **3,461 Gaussians on `office`**, 18,553 on `terrains` and 31,978 on `delivery_area`. The other methods end with
@@ -430,5 +430,11 @@ count grew from 3,461 to 7,185 by step 2,000.
 like GOF, and keep the cap_max-unset numbers as a separately labelled variant. (2) Re-run it with a lower `cap_max` (a
 fraction of gaussian-splatting's count), clearly flagged in the results. Until then, results.md still shows the
 cap_max-unset numbers.
+
+**Decision (user, 12-14): option 1.** 3dgs-mcmc is reported as not runnable on 8 GB with its intended `cap_max`, like
+GOF. The 3 jobs of the first run are kept as a separately labelled variant, "3dgs-mcmc, no growth", outside the ranking.
+[results.md](results.md) was updated accordingly. The ranked average table now starts with scaffold-gs, and the earlier
+reading "3dgs-mcmc has the best PSNR on every scene" now applies to the variant only. If 3DGS-MCMC is needed as
+published, run it on a GPU with ≥ 24 GB, with `cap_max` = gaussian-splatting's final count on each scene.
 
 Results: see [results.md](results.md).
