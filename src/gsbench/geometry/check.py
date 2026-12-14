@@ -1,0 +1,91 @@
+"""Checks rendered depth maps against ETH3D's own measurements before they are fused.
+
+ETH3D's COLMAP model (dataset/<scene>/sparse) lists, for each 3D point, the images it was matched in and where. Its
+true Z depth in each of those cameras is known in metres, so a depth map can be compared with it at those pixels.
+A wrong unit, a wrong depth convention or a method that renders something else than depth shows up as a ratio
+rendered / true far from 1, or widely spread, long before any ETH3D score.
+"""
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+
+from gsbench.geometry.depth import CAMERAS_FILE, DEPTH_DIR
+
+CHECK_FILE = "depth-check.json"
+
+# Rendered / true depth. The points are sparse texture matches, so a good method is not exact everywhere.
+# 2d-gaussian-splatting on office: median 0.97, 61 % within 10 %.
+MAX_MEDIAN_ERROR = 0.05
+MIN_WITHIN_10_PERCENT = 0.5
+
+
+@dataclass
+class DepthCheck:
+    points: int  # measurements: (point, image) pairs inside a rendered pixel
+    median_ratio: float  # rendered / true depth
+    within_5_percent: float
+    within_10_percent: float
+    passed: bool
+
+
+def observations(sparse: Path) -> dict[str, np.ndarray]:
+    """The world positions of the COLMAP points observed in each image, by image name."""
+    points = {}
+    for line in (sparse / "points3D.txt").read_text().splitlines():
+        if line and not line.startswith("#"):
+            fields = line.split()
+            points[int(fields[0])] = [float(x) for x in fields[1:4]]
+    lines = [line for line in (sparse / "images.txt").read_text().splitlines() if line and not line.startswith("#")]
+    observed = {}
+    for header, keypoints in zip(lines[0::2], lines[1::2]):  # two lines per image
+        ids = [int(x) for x in keypoints.split()[2::3]]  # X, Y, POINT3D_ID; -1 when not triangulated
+        observed[header.split()[9]] = np.array([points[i] for i in ids if i in points]).reshape(-1, 3)
+    return observed
+
+
+def ratios(geometry: Path, sparse: Path) -> np.ndarray:
+    """Rendered / true Z depth at every pixel where a COLMAP point is observed."""
+    observed = observations(sparse)
+    cameras = json.loads((geometry / CAMERAS_FILE).read_text())
+    result = []
+    for name, camera in cameras.items():
+        world = observed.get(name)
+        if world is None or not len(world):
+            continue
+        depth = np.load(geometry / DEPTH_DIR / f"{Path(name).stem}.npy")
+        camera_to_world = np.array(camera["camera_to_world"])
+        rotation, centre = camera_to_world[:, :3], camera_to_world[:, 3]
+        local = (world - centre) @ rotation  # world -> camera: R^T (X - C), row by row
+        z = local[:, 2]
+        u = (camera["fx"] * local[:, 0] / z + camera["cx"]).astype(int)
+        v = (camera["fy"] * local[:, 1] / z + camera["cy"]).astype(int)
+        inside = (z > 0) & (u >= 0) & (u < camera["width"]) & (v >= 0) & (v < camera["height"])
+        rendered = depth[v[inside], u[inside]]
+        rendered_ok = np.isfinite(rendered)
+        result.append(rendered[rendered_ok] / z[inside][rendered_ok])
+    return np.concatenate(result) if result else np.array([])
+
+
+def check(geometry: Path, sparse: Path) -> DepthCheck:
+    """Compares the depth maps in `geometry` with the scene's COLMAP points and writes depth-check.json."""
+    r = ratios(geometry, sparse)
+    if not len(r):
+        raise ValueError("no COLMAP point falls on a rendered pixel")
+    median = float(np.median(r))
+    within_10 = float(np.mean(np.abs(r - 1) < 0.10))
+    result = DepthCheck(
+        points=len(r), median_ratio=median,
+        within_5_percent=float(np.mean(np.abs(r - 1) < 0.05)), within_10_percent=within_10,
+        passed=abs(median - 1) <= MAX_MEDIAN_ERROR and within_10 >= MIN_WITHIN_10_PERCENT,
+    )
+    (geometry / CHECK_FILE).write_text(json.dumps(asdict(result), indent=1) + "\n")
+    return result
+
+
+def passed(geometry: Path) -> bool:
+    """Whether the depth maps in `geometry` passed their check."""
+    path = geometry / CHECK_FILE
+    return path.exists() and json.loads(path.read_text())["passed"]

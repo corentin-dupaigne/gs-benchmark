@@ -39,7 +39,7 @@ def main() -> None:
             sys.exit(f"failed: {', '.join(failed)}")
 
     elif args.command == "geometry":
-        from gsbench.geometry import depth  # imports numpy, so only when needed
+        from gsbench.geometry import check, depth  # imports numpy, so only when needed
 
         scenes = settings.scenes or train.prepared_scenes(settings.dataset_dir)
         renderers = depth.renderers(settings.backend)
@@ -52,6 +52,10 @@ def main() -> None:
             try:
                 views = depth.write(job, renderers[job.method])
                 print(f"    {views} views -> {job.output}", flush=True)
+                result = check.check(job.output, job.data / "sparse")
+                verdict = "ok" if result.passed else "FAILED: not used for the surface"
+                print(f"    check against {result.points} ETH3D points: rendered / true depth "
+                      f"{result.median_ratio:.3f}, {result.within_10_percent:.0%} within 10 % -> {verdict}", flush=True)
             except Exception as error:  # one broken method should not stop the others
                 print(f"    error: {error}", flush=True)
                 failed.append(f"{job.method}/{job.scene}")
