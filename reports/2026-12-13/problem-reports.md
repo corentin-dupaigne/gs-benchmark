@@ -378,4 +378,63 @@ support. Factor 6 also removes some fine texture. The runs had no errors, so thi
 these settings. **For the ETH3D geometry comparison:** colmap/office covers only a small part of the scene. The cause is
 COLMAP's own limits (plain surfaces, few views), not a setup error.
 
+## Problem 10 — `3dgs-mcmc` trained without its Gaussian cap; with it, it needs more than 8 GB (resolved: variant kept)
+
+**What happened.** Found on 12-13 while looking at the saved `.ply` files, after the run was over. The 3dgs-mcmc models
+contain only **3,461 Gaussians on `office`**, 18,553 on `terrains` and 31,978 on `delivery_area`. The other methods end with
+0.3–2.7 M. No job failed, so nothing in the logs or the metrics pointed to it. 3dgs-mcmc was also the fastest Gaussian
+method (~11 min per scene), and it had the best PSNR on every scene.
+
+**Cause.** 3DGS-MCMC needs the maximum number of Gaussians as a parameter, `cap_max`. nerfbaselines sets it only through
+presets for the datasets it knows (Mip-NeRF 360, Blender, …). On other scenes it keeps the method's default, `-1`. With
+`-1`, the original code prints `Please specify the maximum number of Gaussians using --cap_max.` and continues.
+Its growth step then computes `target_num = min(cap_max, 1.05 × current)`, which is `-1`, so **it never adds a Gaussian**.
+The model only moves and re-uses the Gaussians it started with, which are the points of the COLMAP sparse point cloud.
+That's not the method as published.
+
+**Fix (re-run, nothing deleted).** Re-run 3dgs-mcmc on the 3 scenes with `--set cap_max=N`. N is the final Gaussian count
+of `gaussian-splatting` on the same scene: 596,430 for `office`, 1,516,540 for `terrains` and 2,593,423 for `delivery_area`.
+That's the rule used by the 3DGS-MCMC paper, and nerfbaselines' presets follow it. gsbench has no way to pass `--set`, so
+the script `outputs/train-logs/rerun-3dgs-mcmc.sh` calls nerfbaselines directly. It uses the same command as gsbench
+(`nerfbaselines train --method --data --output --backend conda`) plus `--set cap_max=N`, without the project venv on
+PATH (see Problem 1). As requested, it starts 1 h after being scheduled (12-14, ~01:55). It first closes the GPU-heavy
+Windows apps. It then moves the old results to `outputs-partial/3dgs-mcmc-cap_max-unset/`, where they are kept for
+comparison, and trains `office`, `terrains`, then `delivery_area`. Log: `outputs/train-logs/rerun-3dgs-mcmc-<date>.log`.
+With 0.6–2.6 M Gaussians, 3dgs-mcmc will need about as much VRAM as gaussian-splatting, which fit in 8 GB. The GPU
+spill watcher will check it. [results.md](results.md) still shows the old 3dgs-mcmc numbers, and will be updated once
+the re-run is done.
+
+**Lesson.** A method's default settings are not always valid outside the datasets its presets cover. A quick check of
+the model sizes after a run would have caught this on 12-10.
+
+**Update (12-14, ~03:00): the re-run does not fit in 8 GB either; stopped, decision left to you.** At your request, the
+start was pushed back to 02:41. A 5-minute test beforehand had confirmed that `--set cap_max` works: the Gaussian
+count grew from 3,461 to 7,185 by step 2,000.
+- **02:41, first start.** By step ~8,800 of `office`, 3dgs-mcmc filled the 8 GB and spilled **2.5 GB** into system RAM,
+  and slowed to 2 it/s. It had only ~200k Gaussians then; gaussian-splatting fit 596k on the same scene.
+- **02:47, second start** with `PYTORCH_CUDA_ALLOC_CONF=garbage_collection_threshold:0.6,max_split_size_mb:128`, in case
+  the growth by 5 % every 100 steps was fragmenting PyTorch's cache. This changes only the allocator, not the training
+  (torch 2.0.1 has no `expandable_segments`). It did not help: **2.1 GB spilled at step ~6,900 and 6.1 GB at step 8,000**,
+  at 1.8 it/s and falling. The Gaussian count was still growing (~80k to 596k by step ~11,000), the same path as GOF in
+  Problem 8. Office alone would have taken well over a night.
+- **Cause:** the method's own memory use, not this setup. NerfBaselines measures 3DGS-MCMC at **28.9 GB** on
+  Mip-NeRF 360, against 11.1 GB for gaussian-splatting. A likely mechanism, not verified: MCMC starts from few, large
+  Gaussians and duplicates them, so each one covers many image tiles, and the rasterizer's buffers grow with the number
+  of Gaussian × tile pairs.
+- **Stopped at ~02:57** so the night is not lost: the queued COLMAP re-run (which keeps `fused.ply` for the geometry
+  evaluation) started right after. The two partial `office` outputs are in `outputs-partial/3dgs-mcmc-office-20261214-*-spill`.
+  The cap_max-unset results are still in `outputs-partial/3dgs-mcmc-cap_max-unset`, nothing was deleted.
+  Scripts: `outputs/train-logs/rerun-3dgs-mcmc.sh`, `rerun-3dgs-mcmc-2.sh`.
+
+**Open: your decision.** (1) Report 3dgs-mcmc as "not runnable on 8 GB VRAM with cap_max = gaussian-splatting's count",
+like GOF, and keep the cap_max-unset numbers as a separately labelled variant. (2) Re-run it with a lower `cap_max` (a
+fraction of gaussian-splatting's count), clearly flagged in the results. Until then, results.md still shows the
+cap_max-unset numbers.
+
+**Decision (user, 12-14): option 1.** 3dgs-mcmc is reported as not runnable on 8 GB with its intended `cap_max`, like
+GOF. The 3 jobs of the first run are kept as a separately labelled variant, "3dgs-mcmc, no growth", outside the ranking.
+[results.md](results.md) was updated accordingly. The ranked average table now starts with scaffold-gs, and the earlier
+reading "3dgs-mcmc has the best PSNR on every scene" now applies to the variant only. If 3DGS-MCMC is needed as
+published, run it on a GPU with ≥ 24 GB, with `cap_max` = gaussian-splatting's final count on each scene.
+
 Results: see [results.md](results.md).
