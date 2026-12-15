@@ -30,8 +30,8 @@ Sorted by PSNR. PSNR ↑ (dB), SSIM ↑, LPIPS ↓; training time is the sum ove
 | pgsr | 18.39 | 0.758 | 0.390 | 1 h 39 min |
 | instant-ngp | 17.67 | 0.743 | 0.490 | 21 min 02 s |
 | colmap | 10.82 | 0.325 | 0.663 | 3 h 38 min |
-| gaussian-opacity-fields | not run | not run | not run | stopped after 25 h 21 min on `office` (step 7,368 / 30,000) |
-| 3dgs-mcmc | not run | not run | not run | stopped on `office` at step ~8,000, spilling 6 GB into system RAM |
+| gaussian-opacity-fields | not run | not run | not run | out of vram |
+| 3dgs-mcmc | not run | not run | not run | out of vram |
 
 ## Per scene
 
