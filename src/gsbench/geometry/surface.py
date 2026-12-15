@@ -55,15 +55,43 @@ def voxel(scene: str) -> float:
     return VOXEL_BY_SCENE.get(scene, VOXEL)
 
 
+RAW_MESH_FILE = "partial-tsdf-mesh.ply"
+
+
 def fuse(geometry: Path, sparse: Path) -> int:
     """Fuses the depth maps in `geometry` into surface.ply. Returns the number of points.
 
     `sparse` is the prepared scene's COLMAP model, dataset/<scene>/sparse.
+
+    The volume is built in a child process, which writes its mesh to disk before exiting: the volume of an outdoor
+    scene takes most of the RAM (about 25 GB for delivery_area), and a process does not give its memory back
+    to the system once done with it, which left too little for the cleaning.
     """
+    import multiprocessing
+
     import open3d as o3d  # slow to import, so only when needed
 
     if not passed(geometry):
         raise ValueError("the depth maps did not pass their check: run the depth step again once fixed")
+    raw = geometry / RAW_MESH_FILE
+    child = multiprocessing.get_context("spawn").Process(target=_integrate, args=(geometry, sparse, raw))
+    child.start()
+    child.join()
+    if child.exitcode != 0:
+        raise RuntimeError(f"the TSDF fusion failed (exit code {child.exitcode}; -9: out of memory)")
+    mesh = o3d.io.read_triangle_mesh(str(raw))
+    raw.unlink()
+    mesh = keep_largest_parts(mesh)
+    if not len(mesh.vertices):
+        raise ValueError("the fused volume has no surface")
+    points = np.asarray(mesh.vertices)
+    return _write(geometry, lambda path: write_ply(path, points), len(points))
+
+
+def _integrate(geometry: Path, sparse: Path, mesh_path: Path) -> None:
+    """Fuses the depth maps in Open3D's TSDF volume and writes its mesh to `mesh_path`."""
+    import open3d as o3d
+
     max_depth = depth_range(geometry, sparse)
     size = voxel(sparse.parent.name)
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
@@ -84,11 +112,8 @@ def fuse(geometry: Path, sparse: Path) -> int:
         )
         camera_to_world = np.vstack([np.array(camera["camera_to_world"]), [0, 0, 0, 1]])
         volume.integrate(image, intrinsic, np.linalg.inv(camera_to_world))
-    mesh = keep_largest_parts(volume.extract_triangle_mesh())
-    if not len(mesh.vertices):
-        raise ValueError("the fused volume has no surface")
-    points = np.asarray(mesh.vertices)
-    return _write(geometry, lambda path: write_ply(path, points), len(points))
+    if not o3d.io.write_triangle_mesh(str(mesh_path), volume.extract_triangle_mesh()):
+        raise OSError(f"could not write {mesh_path}")
 
 
 def write_ply(path: Path, points: np.ndarray) -> None:
