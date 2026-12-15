@@ -1,7 +1,7 @@
 HOST ?= 127.0.0.1
 PORT ?= 8000
 
-.PHONY: web install prepare train clean-logs help
+.PHONY: web install prepare train geometry evaluate clean-logs help
 
 ## Start the web UI (default target): make, or make HOST=0.0.0.0 PORT=9000
 web: install
@@ -18,6 +18,14 @@ prepare: install
 ## Train every method in METHODS on every scene in SCENES (see .env)
 train: install
 	uv run gsbench train
+
+## Extract the surface of the trained METHODS on SCENES as a point cloud, for the ETH3D geometry evaluation
+geometry: install
+	uv run gsbench geometry
+
+## Score those surfaces against ETH3D's laser scans (builds ETH3D's tool in Docker on first use)
+evaluate: install
+	uv run gsbench evaluate
 
 ## Delete the web UI job logs in <OUTPUT_DIR>/logs
 clean-logs: install
