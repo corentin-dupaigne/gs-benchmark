@@ -87,8 +87,21 @@ def fuse(geometry: Path, sparse: Path) -> int:
     mesh = keep_largest_parts(volume.extract_triangle_mesh())
     if not len(mesh.vertices):
         raise ValueError("the fused volume has no surface")
-    cloud = o3d.geometry.PointCloud(mesh.vertices)
-    return _write(geometry, lambda path: o3d.io.write_point_cloud(str(path), cloud), len(cloud.points))
+    points = np.asarray(mesh.vertices)
+    return _write(geometry, lambda path: write_ply(path, points), len(points))
+
+
+def write_ply(path: Path, points: np.ndarray) -> None:
+    """Writes `points` as a PLY of float coordinates.
+
+    Open3D writes doubles, and ETH3D's tool (through PCL) misreads double coordinates: it then scores points
+    that are not where they should be, and runs for hours.
+    """
+    header = f"ply\nformat binary_little_endian 1.0\nelement vertex {len(points)}\n"
+    header += "".join(f"property float {axis}\n" for axis in "xyz") + "end_header\n"
+    with open(path, "wb") as file:
+        file.write(header.encode("ascii"))
+        file.write(np.ascontiguousarray(points, dtype="<f4").tobytes())
 
 
 def keep_largest_parts(mesh):
@@ -115,7 +128,7 @@ def colmap(geometry: Path) -> int:
 
 
 def _write(geometry: Path, save, points: int) -> int:
-    partial = geometry / ("partial-" + SURFACE_FILE)  # Open3D picks the format from the extension
+    partial = geometry / ("partial-" + SURFACE_FILE)
     save(partial)
     partial.replace(geometry / SURFACE_FILE)  # only a complete file replaces an earlier one
     return points
